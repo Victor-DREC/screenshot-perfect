@@ -1,9 +1,13 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useState } from "react";
 import { ArrowRight, Award, BadgePercent, CalendarDays } from "lucide-react";
 import { SiteShell } from "@/components/site-shell";
 import { usePrototype } from "@/components/prototype-provider";
+import { Pagination, paginateItems } from "@/components/pagination";
 import { Button } from "@/components/ui/button";
 import { loyaltyDiscount } from "@/lib/mock-data";
+import { getStatusTone } from "@/lib/status-manager";
+
 export const Route = createFileRoute("/ofertas")({
   head: () => ({
     meta: [
@@ -23,11 +27,16 @@ export const Route = createFileRoute("/ofertas")({
   }),
   component: Offers,
 });
+
 function Offers() {
   const { data, user } = usePrototype();
+  const [page, setPage] = useState(1);
   const category = String(
     data.loyalty.find((customer) => customer.id === user?.id)?.["category"] ?? "",
   );
+  const activeOffers = data.offers.filter((o) => String(o["status"] ?? "") === "Activa");
+  const { pageItems, safePage } = paginateItems(activeOffers, page, 10);
+
   return (
     <SiteShell>
       <div className="container-page pb-12">
@@ -78,16 +87,22 @@ function Offers() {
           </section>
         )}
         <div className="destinations">
-          {data.offers
-            .filter((o) => o.active)
-            .map((o) => (
+          {pageItems.map((o) => {
+            const status = String(o["status"] ?? "Activa");
+            return (
               <article className="destination p-6" key={o.id}>
                 <BadgePercent className="mb-4 text-primary" size={32} />
-                <span className="status">Hasta {o["discount"]}% menos</span>
+                <div className="flex items-center gap-2">
+                  <span className="status">Hasta {o["discount"]}% menos</span>
+                  <span className="status" data-tone={getStatusTone(status)}>
+                    {status}
+                  </span>
+                </div>
                 <h2 className="mt-4 text-xl font-bold">{o.name}</h2>
                 <p className="my-3 text-sm text-muted-foreground">{o["description"]}</p>
                 <p className="mb-5 text-xs text-muted-foreground">
-                  Compra desde {o["days"]} días antes. Sujeto a disponibilidad.
+                  Compra desde {o["days"]} días antes. Vigencia: {String(o["startDate"])} al{" "}
+                  {String(o["endDate"])}.
                 </p>
                 <Button asChild variant="outline">
                   <Link to="/destinos">
@@ -95,8 +110,19 @@ function Offers() {
                   </Link>
                 </Button>
               </article>
-            ))}
+            );
+          })}
         </div>
+        {activeOffers.length > 10 && (
+          <div className="table-wrap mt-6">
+            <Pagination
+              currentPage={safePage}
+              totalItems={activeOffers.length}
+              pageSize={10}
+              onPageChange={setPage}
+            />
+          </div>
+        )}
       </div>
     </SiteShell>
   );

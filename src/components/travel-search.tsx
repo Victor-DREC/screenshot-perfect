@@ -11,9 +11,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Pagination, paginateItems } from "@/components/pagination";
 import { usePrototype } from "./prototype-provider";
 import { BookingDialog } from "./booking-dialog";
 import { cities, money, occupiedSeats, type TripRoute } from "@/lib/mock-data";
+import { getStatusTone, isBusAssignable } from "@/lib/status-manager";
+
 export function TravelSearch({
   initialDestination = "Guayaquil",
 }: {
@@ -29,12 +32,16 @@ export function TravelSearch({
   const [round, setRound] = useState(false);
   const [returnDate, setReturnDate] = useState("2026-12-27");
   const [leg, setLeg] = useState(false);
+  const [page, setPage] = useState(1);
+
   const matches = data.routes.filter(
     (r) =>
-      r.active &&
+      r.status !== "Inactiva" &&
       r.origin === (leg ? destination : origin) &&
       r.destination === (leg ? origin : destination),
   );
+  const { pageItems, safePage } = paginateItems(matches, page, 10);
+
   const submit = () => {
     if (origin === destination) {
       toast.error("Elige un origen y destino diferentes.");
@@ -49,8 +56,10 @@ export function TravelSearch({
       return;
     }
     setLeg(false);
+    setPage(1);
     setSearched(true);
   };
+
   return (
     <>
       <div className="search-tool">
@@ -175,7 +184,13 @@ export function TravelSearch({
               </p>
             </div>
             {round && (
-              <Button variant="outline" onClick={() => setLeg(!leg)}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setLeg(!leg);
+                  setPage(1);
+                }}
+              >
                 <ArrowLeftRight />
                 {leg ? "Ver ida" : "Ver regreso"}
               </Button>
@@ -186,48 +201,88 @@ export function TravelSearch({
               <BusFront className="mx-auto mb-3 text-primary" />
               <h3 className="font-semibold">No encontramos viajes para esta ruta</h3>
               <p className="mt-2 text-sm text-muted-foreground">
-                Prueba con Quito, Guayaquil, Cuenca o Bogotá.
+                Intenta con Quito, Guayaquil, Cuenca o Bogotá.
               </p>
             </div>
           ) : (
-            matches.map((r) => {
-              const available =
-                r.capacity - occupiedSeats(data.tickets, r.id, leg ? returnDate : date).length;
-              return (
-                <div className="ticket-row" key={r.id}>
-                  <div>
-                    <span className="status">Confort ejecutivo</span>
-                    <h3 className="mt-3 flex items-center gap-5 text-xl font-bold">
-                      {r.departure}
-                      <span className="text-muted-foreground">→</span>
-                      {r.arrival}
-                    </h3>
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {r.origin} → {r.destination}
-                    </p>
+            <>
+              {pageItems.map((r) => {
+                const available =
+                  r.capacity - occupiedSeats(data.tickets, r.id, leg ? returnDate : date).length;
+                const busRecord = data.buses.find((b) => b.name === r.bus);
+                const busOperational = busRecord ? isBusAssignable(busRecord) : true;
+                const routeSuspended = r.status === "Suspendida";
+                const canBook = !routeSuspended && busOperational && available >= count;
+                const badgeText = routeSuspended
+                  ? "Suspendida"
+                  : !busOperational
+                    ? String(busRecord?.["status"] ?? "No disponible")
+                    : "Confort ejecutivo";
+                const badgeTone = routeSuspended
+                  ? getStatusTone("Suspendida")
+                  : !busOperational
+                    ? getStatusTone(String(busRecord?.["status"] ?? "Fuera de servicio"))
+                    : undefined;
+
+                return (
+                  <div className="ticket-row" key={r.id}>
+                    <div>
+                      <span className="status" {...(badgeTone ? { "data-tone": badgeTone } : {})}>
+                        {badgeText}
+                      </span>
+                      <h3 className="mt-3 flex items-center gap-5 text-xl font-bold">
+                        {r.departure}
+                        <span className="text-muted-foreground">→</span>
+                        {r.arrival}
+                      </h3>
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        {r.origin} → {r.destination}
+                      </p>
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      <p className="flex items-center gap-2">
+                        <Clock3 size={14} />
+                        {r.duration}
+                      </p>
+                      <p className="mt-2">
+                        {r.bus} · {r.driver}
+                      </p>
+                      <p className="mt-2 text-primary">
+                        {routeSuspended
+                          ? "Ruta suspendida temporalmente"
+                          : !busOperational
+                            ? "Unidad no disponible temporalmente"
+                            : `${available} asientos disponibles`}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-2xl font-bold text-primary">{money(r.price)}</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        por pasajero, antes de impuestos
+                      </p>
+                    </div>
+                    <Button disabled={!canBook} onClick={() => setSelected(r)}>
+                      {routeSuspended
+                        ? "Suspendida"
+                        : !busOperational
+                          ? "No disponible"
+                          : "Elegir asientos"}{" "}
+                      <ArrowRight />
+                    </Button>
                   </div>
-                  <div className="text-xs text-muted-foreground">
-                    <p className="flex items-center gap-2">
-                      <Clock3 size={14} />
-                      {r.duration}
-                    </p>
-                    <p className="mt-2">
-                      {r.bus} · {r.driver}
-                    </p>
-                    <p className="mt-2 text-primary">{available} asientos disponibles</p>
-                  </div>
-                  <div>
-                    <p className="text-2xl font-bold text-primary">{money(r.price)}</p>
-                    <p className="text-[10px] text-muted-foreground">
-                      por pasajero, antes de impuestos
-                    </p>
-                  </div>
-                  <Button disabled={available < count} onClick={() => setSelected(r)}>
-                    Elegir asientos <ArrowRight />
-                  </Button>
+                );
+              })}
+              {matches.length > 10 && (
+                <div className="table-wrap mt-4">
+                  <Pagination
+                    currentPage={safePage}
+                    totalItems={matches.length}
+                    pageSize={10}
+                    onPageChange={setPage}
+                  />
                 </div>
-              );
-            })
+              )}
+            </>
           )}
         </section>
       )}

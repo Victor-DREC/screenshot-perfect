@@ -22,6 +22,7 @@ import {
   type Ticket,
   type TripRoute,
 } from "@/lib/mock-data";
+import { getStatusTone } from "@/lib/status-manager";
 import logo from "@/assets/header-logo.asset.json";
 export async function downloadInvoice(ticket: Ticket) {
   const { jsPDF } = await import("jspdf");
@@ -62,7 +63,9 @@ export function TicketDetails({ ticket }: { ticket: Ticket }) {
       <img src={logo.url} alt="TRANSPENINSULA" className="mb-5 h-14 w-60 object-contain" />
       <div className="flex flex-wrap items-start justify-between gap-6">
         <div>
-          <span className="status">{ticket.status}</span>
+          <span className="status" data-tone={getStatusTone(ticket.status)}>
+            {ticket.status}
+          </span>
           <h3 className="my-3 text-2xl font-bold">
             {ticket.origin} → {ticket.destination}
           </h3>
@@ -125,7 +128,7 @@ export function TicketDetails({ ticket }: { ticket: Ticket }) {
 }
 const paymentSchema = z.object({
   holder: z.string().trim().min(3, "Ingresa el nombre del titular").max(100),
-  card: z.string().regex(/^\d{16}$/, "Ingresa los 16 dígitos de la tarjeta de prueba"),
+  card: z.string().regex(/^\d{16}$/, "Ingresa los 16 dígitos de la tarjeta simulada"),
   expiry: z.string().regex(/^(0[1-9]|1[0-2])\/\d{2}$/, "Usa el formato MM/AA"),
   cvv: z.string().regex(/^\d{3,4}$/, "Ingresa un código de 3 o 4 dígitos"),
 });
@@ -155,7 +158,7 @@ export function BookingDialog({
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const occupied = occupiedSeats(data.tickets, route.id, date);
   const promo = data.offers
-    .filter((o) => o.active && Number(o["days"]) <= daysUntil(date))
+    .filter((o) => String(o["status"] ?? "") === "Activa" && Number(o["days"]) <= daysUntil(date))
     .reduce((best, o) => Math.max(best, Number(o["discount"])), 0);
   const category = String(
     data.loyalty.find((customer) => customer.id === user?.id)?.["category"] ?? "",
@@ -338,7 +341,7 @@ export function BookingDialog({
                           maxLength={100}
                         />
                         <p className="mb-4 text-xs text-muted-foreground">
-                          Prueba: usuario1@gmail.com · contraseña: usuario
+                          Acceso usuario: usuario1@gmail.com · contraseña: usuario
                         </p>
                         <Button type="submit">
                           <UserRound />
@@ -349,7 +352,7 @@ export function BookingDialog({
                       <>
                         <h3 className="mb-3 font-semibold">Pago simulado</h3>
                         <p className="mb-4 text-xs text-muted-foreground">
-                          No ingreses datos bancarios reales. Usa una tarjeta de prueba de 16
+                          No ingreses datos bancarios reales. Usa una tarjeta simulada de 16
                           dígitos.
                         </p>
                         <div className="mb-5 flex gap-2">
@@ -372,7 +375,7 @@ export function BookingDialog({
                           placeholder="Carlos Mendoza"
                           onChange={(e) => setHolder(e.target.value)}
                         />
-                        <label className="form-label">Número de tarjeta de prueba</label>
+                        <label className="form-label">Número de tarjeta simulada</label>
                         <input
                           className="form-input mb-4"
                           inputMode="numeric"

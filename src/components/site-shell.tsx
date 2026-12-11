@@ -30,7 +30,7 @@ export function SiteShell({ children, admin = false }: { children: ReactNode; ad
             ))}
           </nav>
           <div className="header-actions">
-            <span className="prototype-label">PROTOTIPO</span>
+            <span className="prototype-label">PLATAFORMA</span>
             <div className="relative">
               <Button
                 variant="ghost"

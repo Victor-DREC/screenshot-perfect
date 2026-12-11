@@ -4,14 +4,17 @@ import {
   ArrowRight,
   BusFront,
   CalendarDays,
+  Download,
   Eye,
   MapPin,
+  Search,
   Ticket as TicketIcon,
   Award,
 } from "lucide-react";
 import { SiteShell } from "@/components/site-shell";
 import { usePrototype } from "@/components/prototype-provider";
-import { TicketDetails } from "@/components/booking-dialog";
+import { downloadInvoice, TicketDetails } from "@/components/booking-dialog";
+import { Pagination, paginateItems } from "@/components/pagination";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,6 +24,8 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { money, type Ticket } from "@/lib/mock-data";
+import { getStatusTone } from "@/lib/status-manager";
+
 export const Route = createFileRoute("/viajes")({
   head: () => ({
     meta: [
@@ -37,15 +42,49 @@ export const Route = createFileRoute("/viajes")({
   }),
   component: Trips,
 });
+
+const USER_TABS = [
+  "Próximos viajes",
+  "Historial",
+  "Boletos comprados",
+  "Facturas",
+  "Mi perfil",
+] as const;
+
 function Trips() {
   const { data, user } = usePrototype();
-  const [tab, setTab] = useState("Próximos viajes");
+  const [tab, setTab] = useState<(typeof USER_TABS)[number]>("Próximos viajes");
+  const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<Ticket | null>(null);
+
   const tickets = data.tickets.filter((t) => t.userId === user?.id);
   const loyalty = data.loyalty.find((l) => l.id === user?.id);
-  const shown = tickets.filter((t) =>
-    tab === "Historial" ? t.status === "Completado" : t.status === "Confirmado",
+
+  const normalizedFilter = filter.trim().toLowerCase();
+  const matchesFilter = (t: Ticket) =>
+    !normalizedFilter ||
+    `${t.id} ${t.origin} ${t.destination} ${t.date} ${t.bus} ${t.status}`
+      .toLowerCase()
+      .includes(normalizedFilter);
+
+  const upcomingTickets = tickets.filter(
+    (t) => (t.status === "Confirmado" || t.status === "Pendiente") && matchesFilter(t),
   );
+  const historyTickets = tickets.filter(
+    (t) => (t.status === "Utilizado" || t.status === "Cancelado") && matchesFilter(t),
+  );
+  const allFilteredTickets = tickets.filter(matchesFilter);
+
+  const activeList =
+    tab === "Próximos viajes"
+      ? upcomingTickets
+      : tab === "Historial"
+        ? historyTickets
+        : allFilteredTickets;
+
+  const { pageItems, safePage } = paginateItems(activeList, page, 10);
+
   return (
     <SiteShell>
       <div className="container-page pb-12">
@@ -73,13 +112,15 @@ function Trips() {
               {[
                 {
                   label: "Próximos viajes",
-                  value: tickets.filter((t) => t.status === "Confirmado").length,
+                  value: tickets.filter(
+                    (t) => t.status === "Confirmado" || t.status === "Pendiente",
+                  ).length,
                   icon: CalendarDays,
                 },
                 {
                   label: "Viajes realizados",
                   value:
-                    loyalty?.["trips"] ?? tickets.filter((t) => t.status === "Completado").length,
+                    loyalty?.["trips"] ?? tickets.filter((t) => t.status === "Utilizado").length,
                   icon: BusFront,
                 },
                 { label: "Categoría", value: loyalty?.["category"] ?? "Bronce", icon: Award },
@@ -99,17 +140,38 @@ function Trips() {
                 </div>
               ))}
             </div>
-            <div className="mb-6 flex gap-3">
-              {["Próximos viajes", "Historial", "Mi perfil"].map((t) => (
+            <div className="mb-6 flex flex-wrap gap-3">
+              {USER_TABS.map((t) => (
                 <Button
                   key={t}
                   variant={tab === t ? "default" : "outline"}
-                  onClick={() => setTab(t)}
+                  onClick={() => {
+                    setTab(t);
+                    setPage(1);
+                    setFilter("");
+                  }}
                 >
                   {t}
                 </Button>
               ))}
             </div>
+
+            {tab !== "Mi perfil" && (
+              <div className="relative mb-5 max-w-sm">
+                <Search className="absolute left-3 top-3 text-muted-foreground" size={17} />
+                <input
+                  className="form-input pl-10"
+                  aria-label="Filtrar boletos o facturas"
+                  placeholder="Buscar por ruta, código, fecha o estado…"
+                  value={filter}
+                  onChange={(e) => {
+                    setFilter(e.target.value);
+                    setPage(1);
+                  }}
+                />
+              </div>
+            )}
+
             {tab === "Mi perfil" ? (
               <div className="rounded-md border bg-card p-6">
                 <h2 className="text-xl font-bold">{user.name}</h2>
@@ -117,10 +179,122 @@ function Trips() {
                 <p className="mt-3 text-sm">Cédula: {user.identification}</p>
                 <p className="mt-3 text-sm">Categoría: {loyalty?.["category"] ?? "Bronce"}</p>
                 <p className="mt-4 text-xs text-muted-foreground">
-                  Perfil de prueba. Todos los datos son simulados.
+                  Portal de Pasajeros · Todos los datos mostrados son simulados.
                 </p>
               </div>
-            ) : shown.length === 0 ? (
+            ) : tab === "Boletos comprados" ? (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Boleto</th>
+                      <th>Ruta</th>
+                      <th>Fecha / Hora</th>
+                      <th>Unidad</th>
+                      <th>Asientos</th>
+                      <th>Total</th>
+                      <th>Estado</th>
+                      <th>Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pageItems.map((t) => (
+                      <tr key={t.id}>
+                        <td className="font-medium">{t.id}</td>
+                        <td>
+                          {t.origin} → {t.destination}
+                        </td>
+                        <td>
+                          {t.date} · {t.time}
+                        </td>
+                        <td>{t.bus}</td>
+                        <td>{t.seats.join(", ")}</td>
+                        <td>{money(t.total)}</td>
+                        <td>
+                          <span className="status" data-tone={getStatusTone(t.status)}>
+                            {t.status}
+                          </span>
+                        </td>
+                        <td>
+                          <Button variant="outline" size="sm" onClick={() => setSelected(t)}>
+                            <Eye />
+                            Ver boleto
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {activeList.length === 0 && (
+                  <p className="p-10 text-center text-sm text-muted-foreground">
+                    No se encontraron boletos comprados.
+                  </p>
+                )}
+                <Pagination
+                  currentPage={safePage}
+                  totalItems={activeList.length}
+                  pageSize={10}
+                  onPageChange={setPage}
+                />
+              </div>
+            ) : tab === "Facturas" ? (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Factura</th>
+                      <th>Ruta</th>
+                      <th>Fecha</th>
+                      <th>Subtotal</th>
+                      <th>IVA (15%)</th>
+                      <th>Total</th>
+                      <th>Estado</th>
+                      <th>Comprobante</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pageItems.map((t) => {
+                      const base = Math.round((t.total / 1.15) * 100) / 100;
+                      const tax = Math.round((t.total - base) * 100) / 100;
+                      return (
+                        <tr key={t.id}>
+                          <td className="font-medium">FAC-{t.id}</td>
+                          <td>
+                            {t.origin} → {t.destination}
+                          </td>
+                          <td>{t.date}</td>
+                          <td>{money(base)}</td>
+                          <td>{money(tax)}</td>
+                          <td className="font-semibold text-primary">{money(t.total)}</td>
+                          <td>
+                            <span className="status" data-tone={getStatusTone(t.status)}>
+                              {t.status}
+                            </span>
+                          </td>
+                          <td>
+                            <Button variant="outline" size="sm" onClick={() => downloadInvoice(t)}>
+                              <Download />
+                              Descargar PDF
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {activeList.length === 0 && (
+                  <p className="p-10 text-center text-sm text-muted-foreground">
+                    No se encontraron facturas emitidas.
+                  </p>
+                )}
+                <Pagination
+                  currentPage={safePage}
+                  totalItems={activeList.length}
+                  pageSize={10}
+                  onPageChange={setPage}
+                />
+              </div>
+            ) : activeList.length === 0 ? (
               <div className="border-y py-14 text-center">
                 <BusFront className="mx-auto mb-4 text-primary" size={35} />
                 <h2 className="text-xl font-semibold">Tu próxima aventura te espera</h2>
@@ -131,38 +305,55 @@ function Trips() {
                 </Button>
               </div>
             ) : (
-              shown.map((t) => (
-                <div className="ticket-row" key={t.id}>
-                  <div>
-                    <span className="status">{t.status}</span>
-                    <h3 className="mt-3 text-xl font-bold">
-                      {t.origin} → {t.destination}
-                    </h3>
-                    <p className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-                      <MapPin size={13} />
-                      {t.bus} · Asiento {t.seats.join(", ")}
-                    </p>
+              <>
+                {pageItems.map((t) => (
+                  <div className="ticket-row" key={t.id}>
+                    <div>
+                      <span className="status" data-tone={getStatusTone(t.status)}>
+                        {t.status}
+                      </span>
+                      <h3 className="mt-3 text-xl font-bold">
+                        {t.origin} → {t.destination}
+                      </h3>
+                      <p className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+                        <MapPin size={13} />
+                        {t.bus} · Asiento {t.seats.join(", ")}
+                      </p>
+                    </div>
+                    <div className="text-sm">
+                      <p>
+                        {t.date} · {t.time}
+                      </p>
+                      <p className="mt-2 text-xs text-muted-foreground">{t.id}</p>
+                    </div>
+                    <Button variant="outline" onClick={() => setSelected(t)}>
+                      <Eye />
+                      Ver boleto
+                    </Button>
                   </div>
-                  <div className="text-sm">
-                    <p>
-                      {t.date} · {t.time}
-                    </p>
-                    <p className="mt-2 text-xs text-muted-foreground">{t.id}</p>
-                  </div>
-                  <Button variant="outline" onClick={() => setSelected(t)}>
-                    <Eye />
-                    Ver boleto
-                  </Button>
+                ))}
+                <div className="table-wrap mt-4">
+                  <Pagination
+                    currentPage={safePage}
+                    totalItems={activeList.length}
+                    pageSize={10}
+                    onPageChange={setPage}
+                  />
                 </div>
-              ))
+              </>
             )}
+
             <section className="mt-8 border-t pt-6">
               <h2 className="mb-4 text-xl font-bold">Novedades de tus viajes</h2>
               {data.incidents
                 .filter(
                   (i) =>
                     i.active &&
-                    tickets.some((t) => t.routeId === i["routeId"] && t.status === "Confirmado"),
+                    tickets.some(
+                      (t) =>
+                        t.routeId === i["routeId"] &&
+                        (t.status === "Confirmado" || t.status === "Pendiente"),
+                    ),
                 )
                 .map((i) => (
                   <div className="mb-3 rounded-md border bg-secondary p-4" key={i.id}>

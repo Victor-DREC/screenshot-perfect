@@ -7,7 +7,17 @@ import {
   occupiedSeats,
   priceTotal,
 } from "./mock-data";
-describe("Reglas del prototipo", () => {
+import {
+  canTransitionBusStatus,
+  canTransitionTicketStatus,
+  computeOfferStatus,
+  isBusAssignable,
+  isDriverAssignable,
+  reconcileDataStore,
+} from "./status-manager";
+import { paginateItems } from "@/components/pagination";
+
+describe("Reglas del Sistema de Gestión de Transporte", () => {
   it("distingue los beneficios simulados de fidelización", () => {
     expect(loyaltyDiscount("Bronce")).toBe(2);
     expect(loyaltyDiscount("Plata")).toBe(3);
@@ -49,4 +59,71 @@ describe("Reglas del prototipo", () => {
   });
   it("calcula descuentos e impuestos sin errores de redondeo", () =>
     expect(priceTotal(18, 2, 10)).toEqual({ subtotal: 32.4, tax: 4.86, total: 37.26 }));
+
+  it("sincroniza buses en mantenimiento o fuera de servicio como inactivos y no asignables", () => {
+    const next = reconcileDataStore({
+      ...initialData,
+      buses: initialData.buses.map((b, i) => (i === 0 ? { ...b, status: "Mantenimiento" } : b)),
+    });
+    const firstBus = next.buses[0]!;
+    expect(firstBus["status"]).toBe("Mantenimiento");
+    expect(firstBus.active).toBe(false);
+    expect(isBusAssignable(firstBus)).toBe(false);
+    expect(canTransitionBusStatus("Mantenimiento", "En ruta").ok).toBe(false);
+    expect(canTransitionBusStatus("Mantenimiento", "Disponible").ok).toBe(true);
+  });
+
+  it("bloquea choferes suspendidos, en descanso o inactivos para nuevas asignaciones", () => {
+    const suspended = initialData.drivers.find((d) => d["status"] === "Suspendido")!;
+    const rest = initialData.drivers.find((d) => d["status"] === "Descanso")!;
+    const available = initialData.drivers.find((d) => d["status"] === "Disponible")!;
+    expect(isDriverAssignable(suspended)).toBe(false);
+    expect(isDriverAssignable(rest)).toBe(false);
+    expect(isDriverAssignable(available)).toBe(true);
+  });
+
+  it("calcula automáticamente estados de promociones según fechas y desactivación", () => {
+    expect(
+      computeOfferStatus(
+        { id: "1", name: "Futura", active: true, startDate: "2027-01-10", endDate: "2027-02-01" },
+        "2026-12-11",
+      ),
+    ).toBe("Programada");
+    expect(
+      computeOfferStatus(
+        { id: "2", name: "Vencida", active: true, startDate: "2026-10-01", endDate: "2026-11-30" },
+        "2026-12-11",
+      ),
+    ).toBe("Vencida");
+    expect(
+      computeOfferStatus(
+        {
+          id: "3",
+          name: "Manual",
+          active: false,
+          manualDisabled: true,
+          startDate: "2026-12-01",
+          endDate: "2027-01-01",
+        },
+        "2026-12-11",
+      ),
+    ).toBe("Desactivada");
+  });
+
+  it("no permite reactivar ni validar boletos cancelados o utilizados", () => {
+    expect(canTransitionTicketStatus("Cancelado", "Confirmado").ok).toBe(false);
+    expect(canTransitionTicketStatus("Cancelado", "Utilizado").ok).toBe(false);
+    expect(canTransitionTicketStatus("Utilizado", "Confirmado").ok).toBe(false);
+    expect(canTransitionTicketStatus("Confirmado", "Utilizado").ok).toBe(true);
+  });
+
+  it("pagina correctamente a 10 registros y ajusta página fuera de rango", () => {
+    const items = Array.from({ length: 50 }, (_, i) => i + 1);
+    const page1 = paginateItems(items, 1, 10);
+    expect(page1.pageItems).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(page1.totalPages).toBe(5);
+    const clamped = paginateItems(items.slice(0, 5), 4, 10);
+    expect(clamped.safePage).toBe(1);
+    expect(clamped.pageItems).toHaveLength(5);
+  });
 });

@@ -2,10 +2,7 @@
   "version": 1,
   "asset_id": "39d64a80-aa01-4afa-915c-c293dee27bf5",
   "project_id": "1fed2314-af59-4c3f-a45e-7a9090e6f89e",
-  "url": "/__l5e/assets-v1/39d64a80-aa01-4afa-915c-c293dee27bf5/cuenca.jpg",
-  "r2_key": "a/v1/1fed2314-af59-4c3f-a45e-7a9090e6f89e/39d64a80-aa01-4afa-915c-c293dee27bf5/cuenca.jpg",
+  "url": "/images/cuenca.jpg",
   "original_filename": "cuenca.jpg",
-  "size": 106424,
-  "content_type": "image/jpeg",
-  "created_at": "2026-12-11T19:04:08Z"
+  "content_type": "image/jpeg"
 }

@@ -4,9 +4,12 @@ import { ArrowLeftRight, ArrowRight, CalendarDays, Sun } from "lucide-react";
 import { SiteShell } from "@/components/site-shell";
 import { usePrototype } from "@/components/prototype-provider";
 import { BookingDialog } from "@/components/booking-dialog";
+import { Pagination, paginateItems } from "@/components/pagination";
 import { Button } from "@/components/ui/button";
 import { money, type TripRoute } from "@/lib/mock-data";
+import { getStatusTone, isBusAssignable, isDriverAssignable } from "@/lib/status-manager";
 import coast from "@/assets/guayaquil.asset.json";
+
 export const Route = createFileRoute("/turismo")({
   head: () => ({
     meta: [
@@ -24,10 +27,19 @@ export const Route = createFileRoute("/turismo")({
   }),
   component: Tourism,
 });
+
 function Tourism() {
   const { data } = usePrototype();
   const [selected, setSelected] = useState<TripRoute | null>(null);
   const [date, setDate] = useState("2026-12-20");
+  const [page, setPage] = useState(1);
+
+  const tours = data.tours;
+  const { pageItems, safePage } = paginateItems(tours, page, 10);
+
+  const availableBus = data.buses.find((b) => isBusAssignable(b));
+  const availableDriver = data.drivers.find((d) => isDriverAssignable(d));
+
   return (
     <SiteShell>
       <section className="travel-hero">
@@ -67,9 +79,10 @@ function Tourism() {
           </div>
         </div>
         <div className="destinations">
-          {data.tours
-            .filter((t) => t.active)
-            .map((t) => (
+          {pageItems.map((t) => {
+            const tourStatus = String(t["status"] ?? (t.active ? "Disponible" : "Suspendida"));
+            const bookable = tourStatus === "Disponible" && Boolean(availableBus);
+            return (
               <article className="destination" key={t.id}>
                 <div className="destination-photo">
                   <img src={coast.url} alt="Escapada a la naturaleza" />
@@ -79,6 +92,11 @@ function Tourism() {
                   </span>
                 </div>
                 <div className="destination-body">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="status" data-tone={getStatusTone(tourStatus)}>
+                      {tourStatus}
+                    </span>
+                  </div>
                   <h3>{t.name}</h3>
                   <p>{t["description"]}</p>
                   <p className="mt-3 flex items-center gap-2">
@@ -88,32 +106,45 @@ function Tourism() {
                   <div className="destination-bottom">
                     <span className="destination-price">{money(Number(t["price"]))}</span>
                     <Button
+                      disabled={!bookable}
                       onClick={() => {
                         const [origin, destination] = t.name.split(" ⇄ ");
                         setSelected({
                           id: t.id,
                           name: t.name,
                           active: true,
+                          status: "Activa",
                           origin: origin ?? "Guayaquil",
                           destination: destination ?? "Salinas",
                           price: Number(t["price"]),
                           departure: String(t["departure"]),
                           arrival: String(t["arrival"]),
                           duration: "Ida y vuelta · Tour de un día",
-                          bus: "TP-015",
-                          driver: "Jorge Valencia",
-                          capacity: 40,
-                          available: 40,
+                          bus: availableBus?.name ?? "TP-011",
+                          driver: availableDriver?.name ?? "Jorge Valencia",
+                          capacity: Number(availableBus?.["capacity"] ?? 40),
+                          available: Number(availableBus?.["capacity"] ?? 40),
                         });
                       }}
                     >
-                      Reservar <ArrowRight />
+                      {tourStatus === "Disponible" ? "Reservar" : tourStatus} <ArrowRight />
                     </Button>
                   </div>
                 </div>
               </article>
-            ))}
+            );
+          })}
         </div>
+        {tours.length > 10 && (
+          <div className="table-wrap mt-6">
+            <Pagination
+              currentPage={safePage}
+              totalItems={tours.length}
+              pageSize={10}
+              onPageChange={setPage}
+            />
+          </div>
+        )}
       </div>
       {selected && (
         <BookingDialog route={selected} date={date} count={1} onClose={() => setSelected(null)} />

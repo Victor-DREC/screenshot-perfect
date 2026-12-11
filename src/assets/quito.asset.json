@@ -2,10 +2,7 @@
   "version": 1,
   "asset_id": "663b10be-9838-40ac-91cd-1fa4330f15e1",
   "project_id": "1fed2314-af59-4c3f-a45e-7a9090e6f89e",
-  "url": "/__l5e/assets-v1/663b10be-9838-40ac-91cd-1fa4330f15e1/quito.jpg",
-  "r2_key": "a/v1/1fed2314-af59-4c3f-a45e-7a9090e6f89e/663b10be-9838-40ac-91cd-1fa4330f15e1/quito.jpg",
-  "original_filename": "quito.jpg",
-  "size": 114108,
-  "content_type": "image/jpeg",
-  "created_at": "2026-12-11T18:57:49Z"
+  "url": "/images/cuenca.jpg",
+  "original_filename": "cuenca.jpg",
+  "content_type": "image/jpeg"
 }

@@ -12,7 +12,7 @@ export const Route = createFileRoute("/login")({
       { title: "Ingresa a tu cuenta | TRANSPENINSULA" },
       {
         name: "description",
-        content: "Accede al prototipo con tu cuenta de prueba de TRANSPENINSULA.",
+        content: "Accede a la Plataforma de Reservas y Portal de Pasajeros de TRANSPENINSULA S.A.",
       },
       { property: "og:title", content: "Tu cuenta TRANSPENINSULA" },
       { property: "og:description", content: "Gestiona tus viajes y disfruta de beneficios." },
@@ -65,7 +65,10 @@ function Login() {
                     navigate({
                       to: email === "admin" || email === "admin@gmail.com" ? "/admin" : "/viajes",
                     });
-                  } else setError("Correo o contraseña incorrectos. Revisa tus datos de prueba.");
+                  } else
+                    setError(
+                      "Correo o contraseña incorrectos. Verifica tus credenciales de acceso.",
+                    );
                 }}
               >
                 <label className="form-label" htmlFor="email">
@@ -115,7 +118,7 @@ function Login() {
               <div className="mt-7 rounded-md border bg-muted p-4 text-xs">
                 <p className="mb-2 flex items-center gap-2 font-semibold">
                   <ShieldCheck size={14} />
-                  Accesos de prueba · Solo simulación
+                  Credenciales de acceso · Entorno simulado
                 </p>
                 <p>Usuario: usuario1@gmail.com · contraseña: usuario</p>
                 <p className="mt-2">Administrador: admin@gmail.com · contraseña: admin</p>
