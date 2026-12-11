@@ -1,4 +1,5 @@
 <!-- LOVABLE:BEGIN -->
+
 > [!IMPORTANT]
 > This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
 > published git history — force pushing, or rebasing/amending/squashing commits
@@ -27,4 +28,13 @@ use the editor.
   `LOVABLE_API_KEY`. When Lovable does not provide one, users can bring their
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
+
 <!-- LOVABLE:END -->
+
+## Prototype architecture
+
+- Keep all business operations in browser-safe mock data and the shared PrototypeProvider; this prototype must run without external services.
+- Synchronize the mock store through BroadcastChannel and persist it in local browser storage so current notices survive subsequent demo logins.
+- Use TanStack Router for all pages rather than introducing a second router, preserving the platform's navigation and rendering infrastructure.
+- Treat demo login and role checks as presentation simulations only, never as production authorization.
+- Generate QR tickets and invoice PDFs locally to keep the simulated checkout self-contained.
