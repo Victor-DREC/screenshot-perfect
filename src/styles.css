@@ -181,6 +181,8 @@
   --on-dark-muted: oklch(0.89 0.016 210);
   --success: oklch(0.6 0.14 155);
   --occupied: oklch(0.6 0.18 25);
+  --navigation-background: #e8f0f3;
+  --navigation-border: #d1dee3;
   --shadow-soft: 0 5px 22px oklch(0.29 0.056 245 / 0.07);
   --shadow-search: 0 10px 35px oklch(0.29 0.056 245 / 0.12);
   --hero-shade: linear-gradient(90deg, oklch(0.2 0.04 245 / 0.78), oklch(0.2 0.04 245 / 0.22));
@@ -194,6 +196,8 @@
   --color-on-dark-muted: var(--on-dark-muted);
   --color-success: var(--success);
   --color-occupied: var(--occupied);
+  --color-navigation-background: var(--navigation-background);
+  --color-navigation-border: var(--navigation-border);
 }
 body {
   font-family: var(--font-sans);
@@ -211,8 +215,8 @@ select {
 }
 .site-header {
   height: 88px;
-  background: var(--card);
-  border-bottom: 1px solid var(--border);
+  background: var(--navigation-background);
+  border-bottom: 1px solid var(--navigation-border);
 }
 .header-inner {
   height: 100%;
@@ -225,6 +229,10 @@ select {
   width: 255px;
   height: 68px;
   object-fit: contain;
+}
+.site-header .logo-image,
+.admin-sidebar img {
+  mix-blend-mode: multiply;
 }
 .site-nav {
   display: flex;
@@ -251,7 +259,7 @@ select {
   gap: 18px;
 }
 .prototype-label {
-  background: var(--secondary);
+  background: color-mix(in oklab, var(--primary) 14%, white);
   color: var(--primary);
   font-size: 10px;
   font-weight: 700;
@@ -694,8 +702,8 @@ select {
 .admin-sidebar {
   width: 230px;
   flex-shrink: 0;
-  background: var(--card);
-  border-right: 1px solid var(--border);
+  background: var(--navigation-background);
+  border-right: 1px solid var(--navigation-border);
   padding: 22px 15px;
 }
 .admin-sidebar.collapsed {
@@ -708,9 +716,14 @@ select {
   height: 42px !important;
   font-size: 13px !important;
 }
-.admin-nav-button[data-active="true"] {
-  background: var(--secondary);
+.admin-nav-button:not([data-active="true"]):hover {
+  background: color-mix(in oklab, var(--primary) 10%, var(--navigation-background));
   color: var(--primary);
+}
+.admin-nav-button[data-active="true"] {
+  background: color-mix(in oklab, var(--primary) 16%, white);
+  color: var(--primary);
+  font-weight: 600;
 }
 .admin-main {
   padding: 28px 32px;
@@ -854,8 +867,8 @@ td {
     display: block;
   }
   .mobile-nav {
-    background: var(--card);
-    border-bottom: 1px solid var(--border);
+    background: var(--navigation-background);
+    border-bottom: 1px solid var(--navigation-border);
     padding: 12px 16px;
     display: flex;
     justify-content: space-around;
