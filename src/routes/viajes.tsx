@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import {
   ArrowRight,
+  Award,
   BusFront,
   CalendarDays,
   Download,
@@ -9,11 +10,11 @@ import {
   MapPin,
   Search,
   Ticket as TicketIcon,
-  Award,
 } from "lucide-react";
 import { SiteShell } from "@/components/site-shell";
 import { usePrototype } from "@/components/prototype-provider";
 import { downloadInvoice, TicketDetails } from "@/components/booking-dialog";
+import { DateFilterBar } from "@/components/date-filter-bar";
 import { Pagination, paginateItems } from "@/components/pagination";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,6 +24,13 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
+import {
+  DEFAULT_DATE_FILTER,
+  formatShortDateEs,
+  isDateFilterActive,
+  matchesDateFilter,
+  type DateFilterValue,
+} from "@/lib/date-schedule";
 import { money, type Ticket } from "@/lib/mock-data";
 import { getStatusTone } from "@/lib/status-manager";
 
@@ -51,30 +59,44 @@ const USER_TABS = [
   "Mi perfil",
 ] as const;
 
+function compareTicketsAsc(a: Ticket, b: Ticket): number {
+  return `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`);
+}
+
+function compareTicketsDesc(a: Ticket, b: Ticket): number {
+  return `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`);
+}
+
 function Trips() {
   const { data, user } = usePrototype();
   const [tab, setTab] = useState<(typeof USER_TABS)[number]>("Próximos viajes");
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState("");
+  const [dateFilter, setDateFilter] = useState<DateFilterValue>(DEFAULT_DATE_FILTER);
   const [selected, setSelected] = useState<Ticket | null>(null);
 
   const tickets = data.tickets.filter((t) => t.userId === user?.id);
   const loyalty = data.loyalty.find((l) => l.id === user?.id);
 
   const normalizedFilter = filter.trim().toLowerCase();
-  const matchesFilter = (t: Ticket) =>
-    !normalizedFilter ||
-    `${t.id} ${t.origin} ${t.destination} ${t.date} ${t.bus} ${t.status}`
-      .toLowerCase()
-      .includes(normalizedFilter);
+  const matchesFilter = (t: Ticket) => {
+    const matchesText =
+      !normalizedFilter ||
+      `${t.id} ${t.origin} ${t.destination} ${t.date} ${t.bus} ${t.status}`
+        .toLowerCase()
+        .includes(normalizedFilter);
+    return matchesText && matchesDateFilter(t.date, dateFilter);
+  };
 
-  const upcomingTickets = tickets.filter(
-    (t) => (t.status === "Confirmado" || t.status === "Pendiente") && matchesFilter(t),
-  );
-  const historyTickets = tickets.filter(
-    (t) => (t.status === "Utilizado" || t.status === "Cancelado") && matchesFilter(t),
-  );
-  const allFilteredTickets = tickets.filter(matchesFilter);
+  const upcomingTickets = tickets
+    .filter((t) => (t.status === "Confirmado" || t.status === "Pendiente") && matchesFilter(t))
+    .sort(compareTicketsAsc);
+
+  const historyTickets = tickets
+    .filter((t) => (t.status === "Utilizado" || t.status === "Cancelado") && matchesFilter(t))
+    .sort(compareTicketsDesc);
+
+  const allFilteredTickets = tickets.filter(matchesFilter).sort(compareTicketsDesc);
 
   const activeList =
     tab === "Próximos viajes"
@@ -84,6 +106,7 @@ function Trips() {
         : allFilteredTickets;
 
   const { pageItems, safePage } = paginateItems(activeList, page, 10);
+  const hasFilters = Boolean(normalizedFilter) || isDateFilterActive(dateFilter);
 
   return (
     <SiteShell>
@@ -149,6 +172,7 @@ function Trips() {
                     setTab(t);
                     setPage(1);
                     setFilter("");
+                    setDateFilter(DEFAULT_DATE_FILTER);
                   }}
                 >
                   {t}
@@ -157,18 +181,38 @@ function Trips() {
             </div>
 
             {tab !== "Mi perfil" && (
-              <div className="relative mb-5 max-w-sm">
-                <Search className="absolute left-3 top-3 text-muted-foreground" size={17} />
-                <input
-                  className="form-input pl-10"
-                  aria-label="Filtrar boletos o facturas"
-                  placeholder="Buscar por ruta, código, fecha o estado…"
-                  value={filter}
-                  onChange={(e) => {
-                    setFilter(e.target.value);
-                    setPage(1);
-                  }}
-                />
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="relative w-72 max-w-full">
+                    <Search className="absolute left-3 top-3 text-muted-foreground" size={17} />
+                    <input
+                      className="form-input pl-10"
+                      aria-label="Filtrar boletos o facturas"
+                      placeholder="Buscar por ruta, código, fecha o estado…"
+                      value={filter}
+                      onChange={(e) => {
+                        setFilter(e.target.value);
+                        setPage(1);
+                      }}
+                    />
+                  </div>
+                  <DateFilterBar
+                    mode="user"
+                    value={dateFilter}
+                    onChange={(next) => {
+                      setDateFilter(next);
+                      setPage(1);
+                    }}
+                    hasTextFilter={Boolean(normalizedFilter)}
+                    onResetAll={() => {
+                      setFilter("");
+                      setPage(1);
+                    }}
+                  />
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  {activeList.length} {activeList.length === 1 ? "resultado" : "resultados"}
+                </span>
               </div>
             )}
 
@@ -205,7 +249,7 @@ function Trips() {
                           {t.origin} → {t.destination}
                         </td>
                         <td>
-                          {t.date} · {t.time}
+                          {formatShortDateEs(t.date)} · {t.time}
                         </td>
                         <td>{t.bus}</td>
                         <td>{t.seats.join(", ")}</td>
@@ -227,7 +271,7 @@ function Trips() {
                 </table>
                 {activeList.length === 0 && (
                   <p className="p-10 text-center text-sm text-muted-foreground">
-                    No se encontraron boletos comprados.
+                    No se encontraron boletos comprados con los filtros seleccionados.
                   </p>
                 )}
                 <Pagination
@@ -262,7 +306,7 @@ function Trips() {
                           <td>
                             {t.origin} → {t.destination}
                           </td>
-                          <td>{t.date}</td>
+                          <td>{formatShortDateEs(t.date)}</td>
                           <td>{money(base)}</td>
                           <td>{money(tax)}</td>
                           <td className="font-semibold text-primary">{money(t.total)}</td>
@@ -284,7 +328,7 @@ function Trips() {
                 </table>
                 {activeList.length === 0 && (
                   <p className="p-10 text-center text-sm text-muted-foreground">
-                    No se encontraron facturas emitidas.
+                    No se encontraron facturas emitidas con los filtros seleccionados.
                   </p>
                 )}
                 <Pagination
@@ -297,12 +341,29 @@ function Trips() {
             ) : activeList.length === 0 ? (
               <div className="border-y py-14 text-center">
                 <BusFront className="mx-auto mb-4 text-primary" size={35} />
-                <h2 className="text-xl font-semibold">Tu próxima aventura te espera</h2>
-                <Button asChild variant="link">
-                  <Link to="/destinos">
-                    Encuentra un viaje <ArrowRight />
-                  </Link>
-                </Button>
+                <h2 className="text-xl font-semibold">
+                  {hasFilters
+                    ? "No encontramos viajes para las fechas seleccionadas"
+                    : "Tu próxima aventura te espera"}
+                </h2>
+                {hasFilters ? (
+                  <Button
+                    variant="link"
+                    onClick={() => {
+                      setFilter("");
+                      setDateFilter(DEFAULT_DATE_FILTER);
+                      setPage(1);
+                    }}
+                  >
+                    Limpiar filtros
+                  </Button>
+                ) : (
+                  <Button asChild variant="link">
+                    <Link to="/destinos">
+                      Encuentra un viaje <ArrowRight />
+                    </Link>
+                  </Button>
+                )}
               </div>
             ) : (
               <>
@@ -322,7 +383,7 @@ function Trips() {
                     </div>
                     <div className="text-sm">
                       <p>
-                        {t.date} · {t.time}
+                        {formatShortDateEs(t.date)} · {t.time}
                       </p>
                       <p className="mt-2 text-xs text-muted-foreground">{t.id}</p>
                     </div>

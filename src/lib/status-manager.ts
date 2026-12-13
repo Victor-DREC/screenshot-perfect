@@ -1,3 +1,12 @@
+import {
+  addDaysIso,
+  findScheduleConflict,
+  getBookingWindow,
+  getTodayEcuadorIso,
+  hasDeparturePassedToday,
+  isValidIsoDate,
+  isWithinBookingWindow,
+} from "./date-schedule";
 import type { DataStore, Row, Ticket, TripRoute } from "./mock-data";
 
 export const BUS_STATUSES = [
@@ -37,7 +46,7 @@ export type ValidationResult = {
 };
 
 export function todayIsoDate(): string {
-  return new Date().toLocaleDateString("en-CA");
+  return getTodayEcuadorIso();
 }
 
 export function getStatusTone(status: string): StatusTone {
@@ -118,8 +127,8 @@ export function computeOfferStatus(offer: Row, referenceDate = todayIsoDate()): 
   if (Boolean(offer["manualDisabled"]) || String(offer["status"] ?? "") === "Desactivada") {
     return "Desactivada";
   }
-  const startDate = String(offer["startDate"] ?? "2026-01-01");
-  const endDate = String(offer["endDate"] ?? "2027-12-31");
+  const startDate = String(offer["startDate"] ?? addDaysIso(referenceDate, -30));
+  const endDate = String(offer["endDate"] ?? addDaysIso(referenceDate, 180));
   if (endDate < referenceDate) {
     return "Vencida";
   }
@@ -199,14 +208,51 @@ export function canTransitionTicketStatus(from: TicketStatus, to: TicketStatus):
 }
 
 export function validateRouteAssignment(
-  route: Pick<TripRoute, "bus" | "driver"> & { status?: string; active?: boolean },
+  route: Pick<TripRoute, "bus" | "driver"> & {
+    id?: string;
+    name?: string;
+    origin?: string;
+    date?: string;
+    departure?: string;
+    duration?: string;
+    status?: string;
+    active?: boolean;
+  },
   buses: Row[],
   drivers: Row[],
+  existingRoutes: TripRoute[] = [],
+  options: { checkBookingWindow?: boolean } = {},
 ): ValidationResult {
   const routeStatus = normalizeRouteStatus(route.status, route.active ?? true);
+
+  if (route.date !== undefined) {
+    if (!isValidIsoDate(route.date)) {
+      return { ok: false, error: "Selecciona una fecha válida para la salida." };
+    }
+    if (options.checkBookingWindow) {
+      const { minDate, maxDate } = getBookingWindow();
+      if (!isWithinBookingWindow(route.date)) {
+        return {
+          ok: false,
+          error: `La fecha de salida debe estar entre ${minDate} y ${maxDate} (hasta 30 días de anticipación).`,
+        };
+      }
+      if (
+        route.departure &&
+        hasDeparturePassedToday(route.date, route.departure, route.origin ?? "Quito")
+      ) {
+        return {
+          ok: false,
+          error: "No puedes programar una salida para hoy en una hora que ya pasó.",
+        };
+      }
+    }
+  }
+
   if (routeStatus !== "Activa") {
     return { ok: true };
   }
+
   const assignedBus = buses.find((b) => b.name === route.bus);
   if (assignedBus && !isBusAssignable(assignedBus)) {
     return {
@@ -214,6 +260,7 @@ export function validateRouteAssignment(
       error: `La unidad ${assignedBus.name} está en estado ${String(assignedBus["status"])} y no puede asignarse a viajes activos.`,
     };
   }
+
   const assignedDriver = drivers.find((d) => d.name === route.driver);
   if (assignedDriver && !isDriverAssignable(assignedDriver)) {
     return {
@@ -221,16 +268,59 @@ export function validateRouteAssignment(
       error: `El chofer ${assignedDriver.name} está en estado ${String(assignedDriver["status"])} y no puede recibir asignaciones.`,
     };
   }
+
+  if (route.date && route.departure && route.duration && existingRoutes.length > 0) {
+    const conflict = findScheduleConflict(
+      {
+        ...(route.id ? { id: route.id } : {}),
+        ...(route.name ? { name: route.name } : {}),
+        date: route.date,
+        departure: route.departure,
+        duration: route.duration,
+        bus: route.bus,
+        driver: route.driver,
+        status: routeStatus,
+      },
+      existingRoutes,
+    );
+    if (!conflict.ok) {
+      return conflict;
+    }
+  }
+
   return { ok: true };
 }
 
 export function reconcileDataStore(store: DataStore, referenceDate = todayIsoDate()): DataStore {
-  const routes: TripRoute[] = store.routes.map((route) => {
+  const tickets: Ticket[] = store.tickets.map((ticket) => ({
+    ...ticket,
+    status: normalizeTicketStatus(ticket.status),
+  }));
+
+  const occupiedByDeparture = new Map<string, number>();
+  for (const ticket of tickets) {
+    if (ticket.status === "Cancelado") continue;
+    const key = `${ticket.routeId}::${ticket.date}`;
+    occupiedByDeparture.set(key, (occupiedByDeparture.get(key) ?? 0) + ticket.seats.length);
+  }
+
+  const routes: TripRoute[] = store.routes.map((route, idx) => {
     const status = normalizeRouteStatus(route.status, route.active);
+    const date = isValidIsoDate(String(route.date ?? ""))
+      ? String(route.date)
+      : addDaysIso(referenceDate, idx % 31);
+    const occupied = occupiedByDeparture.get(`${route.id}::${date}`) ?? 0;
+    const capacity = Number(route.capacity) || 40;
     return {
       ...route,
+      date,
+      routeCode:
+        route.routeCode ??
+        `RUT-${route.origin.slice(0, 3).toUpperCase()}-${route.destination.slice(0, 3).toUpperCase()}`,
       status,
       active: status === "Activa",
+      capacity,
+      available: Math.max(0, capacity - occupied),
     };
   });
 
@@ -279,8 +369,8 @@ export function reconcileDataStore(store: DataStore, referenceDate = todayIsoDat
       (offer["status"] === "Desactivada" && offer.active === false);
     const normalizedOffer: Row = {
       ...offer,
-      startDate: String(offer["startDate"] ?? "2026-12-01"),
-      endDate: String(offer["endDate"] ?? "2027-06-30"),
+      startDate: String(offer["startDate"] ?? addDaysIso(referenceDate, -15)),
+      endDate: String(offer["endDate"] ?? addDaysIso(referenceDate, 180)),
       manualDisabled,
     };
     const status = computeOfferStatus(normalizedOffer, referenceDate);
@@ -291,19 +381,18 @@ export function reconcileDataStore(store: DataStore, referenceDate = todayIsoDat
     };
   });
 
-  const tours: Row[] = store.tours.map((tour) => {
+  const tours: Row[] = store.tours.map((tour, idx) => {
     const status = normalizeTourStatus(tour["status"], tour.active);
+    const tourDate = isValidIsoDate(String(tour["date"] ?? ""))
+      ? String(tour["date"])
+      : addDaysIso(referenceDate, (idx * 4 + 2) % 30);
     return {
       ...tour,
+      date: tourDate,
       status,
       active: status === "Disponible",
     };
   });
-
-  const tickets: Ticket[] = store.tickets.map((ticket) => ({
-    ...ticket,
-    status: normalizeTicketStatus(ticket.status),
-  }));
 
   const passengers: Row[] = store.passengers.map((passenger) => ({
     ...passenger,
@@ -315,12 +404,21 @@ export function reconcileDataStore(store: DataStore, referenceDate = todayIsoDat
     status: customer.active ? "Activo" : "Inactivo",
   }));
 
-  const incidents: Row[] = store.incidents.map((incident) => ({
-    ...incident,
-    status: incident.active ? "Activa" : "Inactiva",
-  }));
+  const routeMap = new Map(routes.map((r) => [r.id, r]));
+  const incidents: Row[] = store.incidents.map((incident) => {
+    const linkedRoute = routeMap.get(String(incident["routeId"] ?? ""));
+    const incidentDate = isValidIsoDate(String(incident["date"] ?? ""))
+      ? String(incident["date"])
+      : (linkedRoute?.date ?? referenceDate);
+    return {
+      ...incident,
+      date: incidentDate,
+      status: incident.active ? "Activa" : "Inactiva",
+    };
+  });
 
   return {
+    ...(store.schemaVersion !== undefined ? { schemaVersion: store.schemaVersion } : {}),
     routes,
     buses,
     drivers,

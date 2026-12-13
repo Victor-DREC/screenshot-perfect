@@ -26,6 +26,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { SiteShell } from "@/components/site-shell";
 import { usePrototype } from "@/components/prototype-provider";
+import { DateFilterBar } from "@/components/date-filter-bar";
 import { Pagination, paginateItems } from "@/components/pagination";
 import { Button } from "@/components/ui/button";
 import {
@@ -35,6 +36,16 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
+import {
+  DEFAULT_DATE_FILTER,
+  addDaysIso,
+  formatArrivalTime,
+  formatShortDateEs,
+  getBookingWindow,
+  isDateFilterActive,
+  matchesDateFilter,
+  type DateFilterValue,
+} from "@/lib/date-schedule";
 import { money, type DataStore, type Row, type Ticket, type TripRoute } from "@/lib/mock-data";
 import {
   BUS_STATUSES,
@@ -80,13 +91,21 @@ export const Route = createFileRoute("/admin")({
   component: Admin,
 });
 
-type ModuleKey = Exclude<keyof DataStore, "tickets"> | "tickets";
+type ModuleKey = Exclude<keyof DataStore, "tickets" | "schemaVersion"> | "tickets";
 type Field = {
   key: string;
   label: string;
   type?: "number" | "time" | "date" | "select";
   options?: readonly string[];
 };
+
+const DATE_FILTERED_MODULES = new Set<ModuleKey>([
+  "routes",
+  "tickets",
+  "passengers",
+  "incidents",
+  "tours",
+]);
 
 const modules: { key: ModuleKey; label: string; icon: typeof Map; fields: Field[] }[] = [
   {
@@ -96,6 +115,7 @@ const modules: { key: ModuleKey; label: string; icon: typeof Map; fields: Field[
     fields: [
       { key: "origin", label: "Origen" },
       { key: "destination", label: "Destino" },
+      { key: "date", label: "Fecha de salida", type: "date" },
       { key: "price", label: "Precio ($)", type: "number" },
       { key: "departure", label: "Hora de salida", type: "time" },
       { key: "arrival", label: "Hora de llegada", type: "time" },
@@ -179,6 +199,7 @@ const modules: { key: ModuleKey; label: string; icon: typeof Map; fields: Field[
     icon: Map,
     fields: [
       { key: "name", label: "Nombre de la ruta (Origen ⇄ Destino)" },
+      { key: "date", label: "Fecha", type: "date" },
       { key: "price", label: "Precio ($)", type: "number" },
       { key: "departure", label: "Hora de salida", type: "time" },
       { key: "arrival", label: "Hora de regreso", type: "time" },
@@ -221,6 +242,7 @@ const modules: { key: ModuleKey; label: string; icon: typeof Map; fields: Field[
         ],
       },
       { key: "routeId", label: "Ruta afectada", type: "select" },
+      { key: "date", label: "Fecha", type: "date" },
       { key: "description", label: "Mensaje para pasajeros" },
     ],
   },
@@ -247,9 +269,14 @@ function ticketToRow(t: Ticket): Row {
 
 function Admin() {
   const { data, user, update } = usePrototype();
+  const { minDate, maxDate } = getBookingWindow();
   const [active, setActive] = useState<ModuleKey | "dashboard">("dashboard");
   const [collapsed, setCollapsed] = useState(false);
   const [filter, setFilter] = useState("");
+  const [dateFilter, setDateFilter] = useState<DateFilterValue>(DEFAULT_DATE_FILTER);
+  const [dashboardFilter, setDashboardFilter] = useState("");
+  const [dashboardDateFilter, setDashboardDateFilter] =
+    useState<DateFilterValue>(DEFAULT_DATE_FILTER);
   const [page, setPage] = useState(1);
   const [dashboardPage, setDashboardPage] = useState(1);
   const [editing, setEditing] = useState<Row | null>(null);
@@ -257,22 +284,74 @@ function Admin() {
   const [error, setError] = useState("");
 
   const module = modules.find((m) => m.key === active);
+  const routeDateById = new globalThis.Map(data.routes.map((r) => [r.id, r.date]));
+
+  const normalizedDashboardFilter = dashboardFilter.trim().toLowerCase();
+  const filteredDashboardTickets = data.tickets
+    .filter((t) => {
+      const matchesText =
+        !normalizedDashboardFilter ||
+        `${t.id} ${t.name} ${t.origin} ${t.destination} ${t.date} ${t.status}`
+          .toLowerCase()
+          .includes(normalizedDashboardFilter);
+      return matchesText && matchesDateFilter(t.date, dashboardDateFilter);
+    })
+    .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
 
   const normalizedFilter = filter.trim().toLowerCase();
-  const tableRows: Row[] =
-    active === "dashboard"
-      ? []
-      : active === "tickets"
-        ? data.tickets
-            .map(ticketToRow)
-            .filter((r) => Object.values(r).join(" ").toLowerCase().includes(normalizedFilter))
-        : (data[active] as Row[]).filter((r) =>
-            Object.values(r).join(" ").toLowerCase().includes(normalizedFilter),
-          );
+  const tableRows: Row[] = (() => {
+    if (active === "dashboard") return [];
+    if (active === "tickets") {
+      return data.tickets
+        .map(ticketToRow)
+        .filter(
+          (r) =>
+            Object.values(r).join(" ").toLowerCase().includes(normalizedFilter) &&
+            matchesDateFilter(String(r["date"] ?? ""), dateFilter),
+        )
+        .sort((a, b) =>
+          `${String(b["date"] ?? "")} ${String(b["time"] ?? "")}`.localeCompare(
+            `${String(a["date"] ?? "")} ${String(a["time"] ?? "")}`,
+          ),
+        );
+    }
+
+    const baseRows = (data[active] as Row[]).filter((r) => {
+      const matchesText = Object.values(r).join(" ").toLowerCase().includes(normalizedFilter);
+      if (!matchesText) return false;
+
+      if (!isDateFilterActive(dateFilter)) return true;
+
+      if (active === "routes") {
+        return matchesDateFilter(String(r["date"] ?? ""), dateFilter);
+      }
+      if (active === "tours") {
+        return matchesDateFilter(String(r["date"] ?? ""), dateFilter);
+      }
+      if (active === "incidents") {
+        const incidentDate =
+          String(r["date"] ?? "") || routeDateById.get(String(r["routeId"] ?? ""));
+        return matchesDateFilter(incidentDate, dateFilter);
+      }
+      if (active === "passengers") {
+        return data.tickets.some((t) => t.name === r.name && matchesDateFilter(t.date, dateFilter));
+      }
+      return true;
+    });
+
+    if (active === "routes") {
+      return [...baseRows].sort((a, b) =>
+        `${String(a["date"] ?? "")} ${String(a["departure"] ?? "")}`.localeCompare(
+          `${String(b["date"] ?? "")} ${String(b["departure"] ?? "")}`,
+        ),
+      );
+    }
+    return baseRows;
+  })();
 
   const { pageItems: pagedRows, safePage } = paginateItems(tableRows, page, 10);
   const { pageItems: pagedDashboardTickets, safePage: safeDashboardPage } = paginateItems(
-    data.tickets,
+    filteredDashboardTickets,
     dashboardPage,
     10,
   );
@@ -283,6 +362,7 @@ function Admin() {
   const begin = (row?: Row) => {
     setError("");
     if (active === "tickets" && !row) return;
+    const defaultTripDate = addDaysIso(minDate, 2);
     const blank: Row = { id: crypto.randomUUID(), name: "", active: true };
     module?.fields.forEach((f) => {
       if (f.key === "bus" && active === "routes") {
@@ -292,14 +372,27 @@ function Admin() {
       } else {
         blank[f.key] =
           f.type === "number"
-            ? 0
+            ? f.key === "capacity"
+              ? 40
+              : 0
             : f.type === "date"
-              ? "2026-12-15"
+              ? defaultTripDate
               : (f.options?.[0] ?? (f.type === "time" ? "08:00" : ""));
       }
     });
-    if (active === "incidents") blank["routeId"] = data.routes[0]?.id ?? "";
-    if (active === "offers") blank["endDate"] = "2027-06-30";
+    if (active === "routes") {
+      blank["duration"] = "8 h 00 min";
+      blank["arrival"] = formatArrivalTime("08:00", "8 h 00 min");
+    }
+    if (active === "incidents") {
+      const firstRoute = data.routes[0];
+      blank["routeId"] = firstRoute?.id ?? "";
+      blank["date"] = firstRoute?.date ?? defaultTripDate;
+    }
+    if (active === "offers") {
+      blank["startDate"] = minDate;
+      blank["endDate"] = addDaysIso(minDate, 90);
+    }
     setEditing(row ? { ...row } : blank);
   };
 
@@ -420,6 +513,12 @@ function Admin() {
       }
       const assignmentCheck = validateRouteAssignment(
         {
+          id: editing.id,
+          name: `${editing["origin"]} → ${editing["destination"]}`,
+          origin: String(editing["origin"]),
+          date: String(editing["date"]),
+          departure: String(editing["departure"]),
+          duration: String(editing["duration"]),
           bus: String(editing["bus"]),
           driver: String(editing["driver"]),
           status: String(editing["status"]),
@@ -427,9 +526,11 @@ function Admin() {
         },
         data.buses,
         data.drivers,
+        data.routes,
+        { checkBookingWindow: true },
       );
       if (!assignmentCheck.ok) {
-        setError(assignmentCheck.error ?? "Asignación de unidad o chofer inválida.");
+        setError(assignmentCheck.error ?? "Asignación o programación inválida.");
         return;
       }
     }
@@ -445,6 +546,87 @@ function Admin() {
       row["available"] = Number(row["capacity"]);
       row["status"] = routeStatus;
       row.active = routeStatus === "Activa";
+
+      const existingRoute = data.routes.find((r) => r.id === row.id);
+      const nextRoutes = existingRoute
+        ? data.routes.map((r) => (r.id === row.id ? (row as TripRoute) : r))
+        : [row as TripRoute, ...data.routes];
+
+      if (existingRoute) {
+        const affectedTickets = data.tickets.filter(
+          (t) =>
+            t.routeId === existingRoute.id &&
+            t.date === existingRoute.date &&
+            t.status !== "Cancelado",
+        );
+        const scheduleChanged =
+          existingRoute.date !== row["date"] ||
+          existingRoute.departure !== row["departure"] ||
+          existingRoute.bus !== row["bus"] ||
+          existingRoute.driver !== row["driver"] ||
+          existingRoute.status !== routeStatus ||
+          existingRoute.origin !== row["origin"] ||
+          existingRoute.destination !== row["destination"];
+
+        if (affectedTickets.length > 0 && scheduleChanged) {
+          const nextTickets = data.tickets.map((t) =>
+            t.routeId === existingRoute.id &&
+            t.date === existingRoute.date &&
+            t.status !== "Cancelado"
+              ? {
+                  ...t,
+                  origin: String(row["origin"]),
+                  destination: String(row["destination"]),
+                  date: String(row["date"]),
+                  time: String(row["departure"]),
+                  bus: String(row["bus"]),
+                  driver: String(row["driver"]),
+                }
+              : t,
+          );
+          const changeType =
+            routeStatus === "Suspendida"
+              ? "Suspensión de viaje"
+              : existingRoute.bus !== row["bus"]
+                ? "Cambio de unidad"
+                : existingRoute.driver !== row["driver"]
+                  ? "Cambio de chofer"
+                  : "Cambio de horario";
+          const autoIncident: Row = {
+            id: `incident-${crypto.randomUUID().slice(0, 8)}`,
+            name: `Actualización en ${row.name}`,
+            active: true,
+            status: "Activa",
+            type: changeType,
+            routeId: row.id,
+            date: String(row["date"]),
+            description:
+              routeStatus === "Suspendida"
+                ? `La salida ${row.name} del ${formatShortDateEs(String(row["date"]))} (${String(row["departure"])}) fue suspendida temporalmente. Tus boletos se conservan registrados.`
+                : `Salida actualizada a ${formatShortDateEs(String(row["date"]))} · ${String(row["departure"])} · Unidad ${String(row["bus"])} · Chofer ${String(row["driver"])}.`,
+          };
+          update(
+            {
+              ...data,
+              routes: nextRoutes,
+              tickets: nextTickets,
+              incidents: [autoIncident, ...data.incidents],
+            },
+            `${row.name}: salida actualizada (${affectedTickets.length} boletos conservados y notificados)`,
+          );
+          setEditing(null);
+          return;
+        }
+      }
+
+      update(
+        { ...data, routes: nextRoutes },
+        existingRoute
+          ? `Salida ${row.name} (${formatShortDateEs(String(row["date"]))}) actualizada`
+          : `Nueva salida programada: ${row.name} · ${formatShortDateEs(String(row["date"]))}`,
+      );
+      setEditing(null);
+      return;
     }
 
     if (active === "buses") {
@@ -510,24 +692,58 @@ function Admin() {
   };
 
   const quickRouteToggle = (row: Row) => {
-    const current = normalizeRouteStatus(row["status"], row.active);
+    const r = row as TripRoute;
+    const current = normalizeRouteStatus(r.status, r.active);
     const nextStatus: "Activa" | "Suspendida" = current === "Activa" ? "Suspendida" : "Activa";
     if (nextStatus === "Activa") {
-      const r = row as TripRoute;
       const check = validateRouteAssignment(
-        { bus: r.bus, driver: r.driver, status: "Activa", active: true },
+        {
+          id: r.id,
+          name: r.name,
+          origin: r.origin,
+          date: r.date,
+          departure: r.departure,
+          duration: r.duration,
+          bus: r.bus,
+          driver: r.driver,
+          status: "Activa",
+          active: true,
+        },
         data.buses,
         data.drivers,
+        data.routes,
       );
       if (!check.ok) {
         toast.error(check.error ?? "No se puede activar la ruta.");
         return;
       }
     }
-    const nextRoutes = data.routes.map((r) =>
-      r.id === row.id ? { ...r, status: nextStatus, active: nextStatus === "Activa" } : r,
+    const nextRoutes = data.routes.map((item) =>
+      item.id === r.id ? { ...item, status: nextStatus, active: nextStatus === "Activa" } : item,
     );
-    update({ ...data, routes: nextRoutes }, `${row.name}: ${nextStatus}`);
+    const hasAffectedTickets = data.tickets.some(
+      (t) => t.routeId === r.id && t.date === r.date && t.status !== "Cancelado",
+    );
+    const nextIncidents =
+      nextStatus === "Suspendida" && hasAffectedTickets
+        ? [
+            {
+              id: `incident-${crypto.randomUUID().slice(0, 8)}`,
+              name: `Suspensión temporal · ${r.name}`,
+              active: true,
+              status: "Activa",
+              type: "Suspensión de viaje",
+              routeId: r.id,
+              date: r.date,
+              description: `La salida ${r.name} del ${formatShortDateEs(r.date)} (${r.departure}) ha sido suspendida temporalmente. Tus reservas permanecen vigentes.`,
+            },
+            ...data.incidents,
+          ]
+        : data.incidents;
+    update(
+      { ...data, routes: nextRoutes, incidents: nextIncidents },
+      `${r.name} (${formatShortDateEs(r.date)}): ${nextStatus}`,
+    );
   };
 
   const quickOfferToggle = (row: Row) => {
@@ -591,6 +807,11 @@ function Admin() {
   };
 
   const total = data.tickets.reduce((s, t) => s + (t.status !== "Cancelado" ? t.total : 0), 0);
+  const filteredSalesTotal = filteredDashboardTickets.reduce(
+    (s, t) => s + (t.status !== "Cancelado" ? t.total : 0),
+    0,
+  );
+  const showDateFilter = active !== "dashboard" && DATE_FILTERED_MODULES.has(active);
 
   if (!user || user.role !== "admin")
     return (
@@ -635,6 +856,7 @@ function Admin() {
             onClick={() => {
               setActive("dashboard");
               setFilter("");
+              setDateFilter(DEFAULT_DATE_FILTER);
               setPage(1);
             }}
             title="Resumen"
@@ -652,6 +874,7 @@ function Admin() {
               onClick={() => {
                 setActive(m.key);
                 setFilter("");
+                setDateFilter(DEFAULT_DATE_FILTER);
                 setPage(1);
               }}
             >
@@ -684,7 +907,7 @@ function Admin() {
                 <Plus />
                 Agregar{" "}
                 {active === "routes"
-                  ? "ruta"
+                  ? "salida"
                   : active === "offers"
                     ? "promoción"
                     : active === "tours"
@@ -702,7 +925,7 @@ function Admin() {
               },
               { label: "Ingresos simulados", value: money(total), icon: CircleDollarSign },
               {
-                label: "Rutas activas",
+                label: "Salidas activas",
                 value: data.routes.filter((r) => r.status === "Activa").length,
                 icon: Map,
               },
@@ -764,7 +987,43 @@ function Admin() {
                 </section>
               </div>
               <section className="mt-7">
-                <h2 className="mb-4 text-lg font-semibold">Últimos boletos emitidos</h2>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-semibold">Historial de ventas y últimos boletos</h2>
+                    <p className="text-xs text-muted-foreground">
+                      {filteredDashboardTickets.length} registros · Subtotal período:{" "}
+                      {money(filteredSalesTotal)}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative w-60 max-w-full">
+                      <Search className="absolute left-3 top-3 text-muted-foreground" size={16} />
+                      <input
+                        className="form-input pl-9"
+                        aria-label="Filtrar historial de ventas"
+                        placeholder="Buscar boleto o ruta…"
+                        value={dashboardFilter}
+                        onChange={(e) => {
+                          setDashboardFilter(e.target.value);
+                          setDashboardPage(1);
+                        }}
+                      />
+                    </div>
+                    <DateFilterBar
+                      mode="admin"
+                      value={dashboardDateFilter}
+                      onChange={(next) => {
+                        setDashboardDateFilter(next);
+                        setDashboardPage(1);
+                      }}
+                      hasTextFilter={Boolean(normalizedDashboardFilter)}
+                      onResetAll={() => {
+                        setDashboardFilter("");
+                        setDashboardPage(1);
+                      }}
+                    />
+                  </div>
+                </div>
                 <div className="table-wrap">
                   <table>
                     <thead>
@@ -786,7 +1045,7 @@ function Admin() {
                           <td>
                             {t.origin} → {t.destination}
                           </td>
-                          <td>{t.date}</td>
+                          <td>{formatShortDateEs(t.date)}</td>
                           <td>{t.seats.join(", ")}</td>
                           <td>{money(t.total)}</td>
                           <td>
@@ -798,9 +1057,14 @@ function Admin() {
                       ))}
                     </tbody>
                   </table>
+                  {filteredDashboardTickets.length === 0 && (
+                    <p className="p-10 text-center text-sm text-muted-foreground">
+                      No se encontraron boletos en las fechas seleccionadas.
+                    </p>
+                  )}
                   <Pagination
                     currentPage={safeDashboardPage}
-                    totalItems={data.tickets.length}
+                    totalItems={filteredDashboardTickets.length}
                     pageSize={10}
                     onPageChange={setDashboardPage}
                   />
@@ -809,18 +1073,40 @@ function Admin() {
             </>
           ) : (
             <>
-              <div className="relative mb-5 max-w-sm">
-                <Search className="absolute left-3 top-3 text-muted-foreground" size={17} />
-                <input
-                  className="form-input pl-10"
-                  aria-label="Filtrar registros"
-                  placeholder={`Buscar en ${module?.label.toLowerCase()}…`}
-                  value={filter}
-                  onChange={(e) => {
-                    setFilter(e.target.value);
-                    setPage(1);
-                  }}
-                />
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="relative w-72 max-w-full">
+                    <Search className="absolute left-3 top-3 text-muted-foreground" size={17} />
+                    <input
+                      className="form-input pl-10"
+                      aria-label="Filtrar registros"
+                      placeholder={`Buscar en ${module?.label.toLowerCase()}…`}
+                      value={filter}
+                      onChange={(e) => {
+                        setFilter(e.target.value);
+                        setPage(1);
+                      }}
+                    />
+                  </div>
+                  {showDateFilter && (
+                    <DateFilterBar
+                      mode="admin"
+                      value={dateFilter}
+                      onChange={(next) => {
+                        setDateFilter(next);
+                        setPage(1);
+                      }}
+                      hasTextFilter={Boolean(normalizedFilter)}
+                      onResetAll={() => {
+                        setFilter("");
+                        setPage(1);
+                      }}
+                    />
+                  )}
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  {tableRows.length} {tableRows.length === 1 ? "registro" : "registros"}
+                </span>
               </div>
               <div className="table-wrap">
                 <table>
@@ -829,6 +1115,7 @@ function Admin() {
                       {active === "routes" ? (
                         <>
                           <th>Ruta</th>
+                          <th>Fecha</th>
                           <th>Precio</th>
                           <th>Salida / Llegada</th>
                           <th>Duración</th>
@@ -887,6 +1174,16 @@ function Admin() {
                                         ? "Activo"
                                         : "Inactivo";
 
+                      const passengerTickets =
+                        active === "passengers"
+                          ? data.tickets.filter(
+                              (t) =>
+                                t.name === row.name &&
+                                (!isDateFilterActive(dateFilter) ||
+                                  matchesDateFilter(t.date, dateFilter)),
+                            )
+                          : [];
+
                       return (
                         <tr key={row.id}>
                           {active === "routes" ? (
@@ -896,7 +1193,7 @@ function Admin() {
                                 .filter(
                                   (t) =>
                                     t.routeId === r.id &&
-                                    t.date === "2026-12-20" &&
+                                    t.date === r.date &&
                                     (t.status === "Confirmado" || t.status === "Utilizado"),
                                 )
                                 .reduce((s, t) => s + t.seats.length, 0);
@@ -904,7 +1201,7 @@ function Admin() {
                                 .filter(
                                   (t) =>
                                     t.routeId === r.id &&
-                                    t.date === "2026-12-20" &&
+                                    t.date === r.date &&
                                     t.status === "Pendiente",
                                 )
                                 .reduce((s, t) => s + t.seats.length, 0);
@@ -915,9 +1212,10 @@ function Admin() {
                                   <td className="font-medium">
                                     {r.name}
                                     <small className="block text-[10px] text-muted-foreground">
-                                      Ocupación: 20 dic 2026
+                                      {r.routeCode ?? r.id}
                                     </small>
                                   </td>
+                                  <td>{formatShortDateEs(r.date)}</td>
                                   <td className="font-semibold text-primary">{money(r.price)}</td>
                                   <td>
                                     {r.departure} / {r.arrival}
@@ -949,7 +1247,7 @@ function Admin() {
                                 {String(row["origin"])} → {String(row["destination"])}
                               </td>
                               <td>
-                                {String(row["date"])} · {String(row["time"])}
+                                {formatShortDateEs(String(row["date"]))} · {String(row["time"])}
                               </td>
                               <td>{String(row["bus"])}</td>
                               <td>{String(row["seatsText"])}</td>
@@ -963,29 +1261,32 @@ function Admin() {
                               .map((f) => (
                                 <td key={f.key}>
                                   {f.key === "routeId"
-                                    ? (data.routes.find((r) => r.id === row[f.key])?.name ??
-                                      row[f.key])
-                                    : f.key === "price" || f.key === "spent"
-                                      ? money(Number(row[f.key]))
-                                      : row[f.key]}
+                                    ? (() => {
+                                        const linked = data.routes.find((r) => r.id === row[f.key]);
+                                        return linked
+                                          ? `${linked.name} · ${formatShortDateEs(linked.date)}`
+                                          : row[f.key];
+                                      })()
+                                    : f.type === "date"
+                                      ? formatShortDateEs(String(row[f.key] ?? ""))
+                                      : f.key === "price" || f.key === "spent"
+                                        ? money(Number(row[f.key]))
+                                        : row[f.key]}
                                 </td>
                               ))
                           )}
                           {active === "passengers" && (
                             <>
-                              <td>{data.tickets.filter((t) => t.name === row.name).length}</td>
+                              <td>{passengerTickets.length}</td>
                               <td>
-                                {data.tickets
-                                  .filter((t) => t.name === row.name)
-                                  .slice(0, 1)
-                                  .map((t) => (
-                                    <span key={t.id}>
-                                      {t.origin} → {t.destination}
-                                      <small className="block text-muted-foreground">
-                                        {t.date} · Asiento {t.seats.join(", ")}
-                                      </small>
-                                    </span>
-                                  ))}
+                                {passengerTickets.slice(0, 1).map((t) => (
+                                  <span key={t.id}>
+                                    {t.origin} → {t.destination}
+                                    <small className="block text-muted-foreground">
+                                      {formatShortDateEs(t.date)} · Asiento {t.seats.join(", ")}
+                                    </small>
+                                  </span>
+                                ))}
                               </td>
                             </>
                           )}
@@ -1054,7 +1355,7 @@ function Admin() {
                 </table>
                 {tableRows.length === 0 && (
                   <p className="p-10 text-center text-sm text-muted-foreground">
-                    No se encontraron registros.
+                    No se encontraron registros para los filtros seleccionados.
                   </p>
                 )}
                 <Pagination
@@ -1098,6 +1399,7 @@ function Admin() {
               <div className="form-grid">
                 {module.fields.map((f) => {
                   const isTicketId = active === "tickets" && f.key === "id";
+                  const isRouteDate = active === "routes" && f.key === "date";
                   return (
                     <div key={f.key}>
                       <label className="form-label" htmlFor={`edit-${f.key}`}>
@@ -1108,12 +1410,24 @@ function Admin() {
                           id={`edit-${f.key}`}
                           className="form-input"
                           value={String(editing[f.key] ?? "")}
-                          onChange={(e) => setEditing({ ...editing, [f.key]: e.target.value })}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            if (active === "incidents" && f.key === "routeId") {
+                              const linked = data.routes.find((r) => r.id === nextVal);
+                              setEditing({
+                                ...editing,
+                                routeId: nextVal,
+                                ...(linked ? { date: linked.date } : {}),
+                              });
+                            } else {
+                              setEditing({ ...editing, [f.key]: nextVal });
+                            }
+                          }}
                         >
                           {f.key === "routeId"
                             ? data.routes.map((r) => (
                                 <option key={r.id} value={r.id}>
-                                  {r.name} · {r.departure}
+                                  {r.name} · {formatShortDateEs(r.date)} · {r.departure}
                                 </option>
                               ))
                             : f.key === "bus" && active === "routes"
@@ -1145,7 +1459,8 @@ function Admin() {
                           type={f.type ?? "text"}
                           required
                           disabled={isTicketId}
-                          min={0}
+                          min={isRouteDate ? minDate : f.type === "number" ? 0 : undefined}
+                          max={isRouteDate ? maxDate : undefined}
                           maxLength={500}
                           value={String(editing[f.key] ?? "")}
                           onChange={(e) => setEditing({ ...editing, [f.key]: e.target.value })}

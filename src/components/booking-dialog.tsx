@@ -13,6 +13,12 @@ import {
 } from "@/components/ui/dialog";
 import { usePrototype } from "./prototype-provider";
 import {
+  formatShortDateEs,
+  formatTimezoneInfo,
+  hasDeparturePassedToday,
+  isWithinBookingWindow,
+} from "@/lib/date-schedule";
+import {
   advanceDiscount,
   daysUntil,
   loyaltyDiscount,
@@ -178,6 +184,13 @@ export function BookingDialog({
       setError("Inicia sesión para continuar.");
       return;
     }
+    if (
+      !isWithinBookingWindow(date) ||
+      hasDeparturePassedToday(date, route.departure, route.origin)
+    ) {
+      setError("Esta salida ya expiró o está fuera del período de reserva de 30 días.");
+      return;
+    }
     if (seats.length !== count || seats.some((s) => occupied.includes(s))) {
       setError("Un asiento ya no está disponible. Selecciona nuevamente.");
       setStep(1);
@@ -186,6 +199,13 @@ export function BookingDialog({
     setError("");
     setProcessing(true);
     window.setTimeout(() => {
+      const latestOccupied = occupiedSeats(data.tickets, route.id, date);
+      if (seats.some((s) => latestOccupied.includes(s))) {
+        setError("Uno de los asientos seleccionados acaba de reservarse. Elige otro asiento.");
+        setStep(1);
+        setProcessing(false);
+        return;
+      }
       const t: Ticket = {
         id: `TP-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
         userId: user.id,
@@ -240,7 +260,7 @@ export function BookingDialog({
           <DialogDescription>
             {step === 3
               ? "Pago y envío de correo simulados."
-              : `${route.origin} → ${route.destination} · ${date} · ${route.departure}`}
+              : `${route.origin} → ${route.destination} · ${formatShortDateEs(date)} · ${route.departure}`}
           </DialogDescription>
         </DialogHeader>
         {ticket ? (
@@ -430,9 +450,11 @@ export function BookingDialog({
                   {route.origin} → {route.destination}
                 </p>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  {date} · {route.departure}
+                  {formatShortDateEs(date)} · {route.departure}
                   <br />
                   {route.bus} · {route.duration}
+                  <br />
+                  {formatTimezoneInfo(route.origin, route.destination)}
                 </p>
                 <div className="summary-line">
                   <span>Pasajeros</span>

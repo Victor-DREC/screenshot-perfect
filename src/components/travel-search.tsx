@@ -2,20 +2,29 @@ import { useState } from "react";
 import {
   ArrowLeftRight,
   ArrowRight,
+  BusFront,
   CalendarDays,
   Clock3,
   MapPin,
   Search,
   UserRound,
-  BusFront,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { DatePickerField } from "@/components/date-filter-bar";
 import { Pagination, paginateItems } from "@/components/pagination";
 import { usePrototype } from "./prototype-provider";
 import { BookingDialog } from "./booking-dialog";
+import {
+  addDaysIso,
+  formatShortDateEs,
+  formatTimezoneInfo,
+  getBookingWindow,
+  hasDeparturePassedToday,
+  isWithinBookingWindow,
+} from "@/lib/date-schedule";
 import { cities, money, occupiedSeats, type TripRoute } from "@/lib/mock-data";
-import { getStatusTone, isBusAssignable } from "@/lib/status-manager";
+import { getStatusTone, isBusAssignable, isDriverAssignable } from "@/lib/status-manager";
 
 export function TravelSearch({
   initialDestination = "Guayaquil",
@@ -23,23 +32,51 @@ export function TravelSearch({
   initialDestination?: string;
 }) {
   const { data } = usePrototype();
+  const { minDate, maxDate } = getBookingWindow();
+
   const [origin, setOrigin] = useState("Quito");
   const [destination, setDestination] = useState(initialDestination);
-  const [date, setDate] = useState("2026-12-20");
+  const [date, setDate] = useState(() => addDaysIso(minDate, 2));
   const [count, setCount] = useState(1);
   const [searched, setSearched] = useState(false);
   const [selected, setSelected] = useState<TripRoute | null>(null);
   const [round, setRound] = useState(false);
-  const [returnDate, setReturnDate] = useState("2026-12-27");
+  const [returnDate, setReturnDate] = useState(() => addDaysIso(minDate, 7));
   const [leg, setLeg] = useState(false);
   const [page, setPage] = useState(1);
 
-  const matches = data.routes.filter(
-    (r) =>
-      r.status !== "Inactiva" &&
-      r.origin === (leg ? destination : origin) &&
-      r.destination === (leg ? origin : destination),
-  );
+  const activeOrigin = leg ? destination : origin;
+  const activeDestination = leg ? origin : destination;
+  const activeDate = leg ? returnDate : date;
+
+  const matches = data.routes
+    .filter(
+      (r) =>
+        r.status !== "Inactiva" &&
+        r.origin === activeOrigin &&
+        r.destination === activeDestination &&
+        r.date === activeDate &&
+        !hasDeparturePassedToday(r.date, r.departure, r.origin),
+    )
+    .sort((a, b) => a.departure.localeCompare(b.departure));
+
+  const alternativeDates = Array.from(
+    new Set(
+      data.routes
+        .filter(
+          (r) =>
+            r.status === "Activa" &&
+            r.origin === activeOrigin &&
+            r.destination === activeDestination &&
+            isWithinBookingWindow(r.date) &&
+            !hasDeparturePassedToday(r.date, r.departure, r.origin),
+        )
+        .map((r) => r.date),
+    ),
+  )
+    .sort()
+    .slice(0, 4);
+
   const { pageItems, safePage } = paginateItems(matches, page, 10);
 
   const submit = () => {
@@ -47,13 +84,23 @@ export function TravelSearch({
       toast.error("Elige un origen y destino diferentes.");
       return;
     }
-    if (date < new Date().toLocaleDateString("en-CA")) {
-      toast.error("Selecciona una fecha futura.");
+    if (date < minDate) {
+      toast.error("No puedes comprar boletos para fechas pasadas.");
       return;
     }
-    if (round && returnDate < date) {
-      toast.error("El regreso debe ser posterior a la ida.");
+    if (date > maxDate) {
+      toast.error("Solo puedes reservar con hasta 30 días de anticipación.");
       return;
+    }
+    if (round) {
+      if (returnDate < date) {
+        toast.error("El regreso debe ser posterior a la ida.");
+        return;
+      }
+      if (returnDate > maxDate) {
+        toast.error("La fecha de regreso no puede superar los 30 días de anticipación.");
+        return;
+      }
     }
     setLeg(false);
     setPage(1);
@@ -83,7 +130,7 @@ export function TravelSearch({
             Ida y vuelta
           </Button>
           <span className="ml-auto hidden text-xs text-muted-foreground sm:block">
-            Encuentra tu próxima conexión
+            Reservas disponibles hasta {formatShortDateEs(maxDate)} (30 días)
           </span>
         </div>
         <div className="search-fields">
@@ -130,12 +177,18 @@ export function TravelSearch({
               <CalendarDays size={12} />
               FECHA DE SALIDA
             </label>
-            <input
+            <DatePickerField
               id="date"
-              type="date"
-              min="2026-12-11"
+              variant="field"
+              ariaLabel="Fecha de salida"
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              minDate={minDate}
+              maxDate={maxDate}
+              onChange={(next) => {
+                setDate(next);
+                if (returnDate < next) setReturnDate(next);
+                setPage(1);
+              }}
             />
           </div>
           <div className="field">
@@ -163,12 +216,17 @@ export function TravelSearch({
         {round && (
           <div className="field mt-3 max-w-60">
             <label htmlFor="return-date">FECHA DE REGRESO</label>
-            <input
+            <DatePickerField
               id="return-date"
-              type="date"
-              min={date}
+              variant="field"
+              ariaLabel="Fecha de regreso"
               value={returnDate}
-              onChange={(e) => setReturnDate(e.target.value)}
+              minDate={date}
+              maxDate={maxDate}
+              onChange={(next) => {
+                setReturnDate(next);
+                setPage(1);
+              }}
             />
           </div>
         )}
@@ -179,8 +237,8 @@ export function TravelSearch({
             <div>
               <h2>{leg ? "Viaje de regreso" : "Viajes disponibles"}</h2>
               <p>
-                {leg ? destination : origin} → {leg ? origin : destination} ·{" "}
-                {leg ? returnDate : date}
+                {activeOrigin} → {activeDestination} · {formatShortDateEs(activeDate)} ·{" "}
+                {formatTimezoneInfo(activeOrigin, activeDestination)}
               </p>
             </div>
             {round && (
@@ -199,30 +257,59 @@ export function TravelSearch({
           {matches.length === 0 ? (
             <div className="rounded-md border bg-card p-8 text-center">
               <BusFront className="mx-auto mb-3 text-primary" />
-              <h3 className="font-semibold">No encontramos viajes para esta ruta</h3>
+              <h3 className="font-semibold">
+                No hay salidas programadas para {formatShortDateEs(activeDate)}
+              </h3>
               <p className="mt-2 text-sm text-muted-foreground">
-                Intenta con Quito, Guayaquil, Cuenca o Bogotá.
+                {alternativeDates.length > 0
+                  ? "Puedes elegir una de las próximas fechas con salidas disponibles para esta ruta:"
+                  : "Intenta con otra fecha dentro de los próximos 30 días o prueba rutas como Quito, Guayaquil, Cuenca o Bogotá."}
               </p>
+              {alternativeDates.length > 0 && (
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {alternativeDates.map((altDate) => (
+                    <Button
+                      key={altDate}
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        if (leg) setReturnDate(altDate);
+                        else setDate(altDate);
+                        setPage(1);
+                      }}
+                    >
+                      <CalendarDays size={13} />
+                      {formatShortDateEs(altDate)}
+                    </Button>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
             <>
               {pageItems.map((r) => {
-                const available =
-                  r.capacity - occupiedSeats(data.tickets, r.id, leg ? returnDate : date).length;
+                const available = r.capacity - occupiedSeats(data.tickets, r.id, r.date).length;
                 const busRecord = data.buses.find((b) => b.name === r.bus);
+                const driverRecord = data.drivers.find((d) => d.name === r.driver);
                 const busOperational = busRecord ? isBusAssignable(busRecord) : true;
+                const driverOperational = driverRecord ? isDriverAssignable(driverRecord) : true;
                 const routeSuspended = r.status === "Suspendida";
-                const canBook = !routeSuspended && busOperational && available >= count;
+                const canBook =
+                  !routeSuspended && busOperational && driverOperational && available >= count;
                 const badgeText = routeSuspended
                   ? "Suspendida"
                   : !busOperational
                     ? String(busRecord?.["status"] ?? "No disponible")
-                    : "Confort ejecutivo";
+                    : !driverOperational
+                      ? `Chofer ${String(driverRecord?.["status"] ?? "No disponible")}`
+                      : "Confort ejecutivo";
                 const badgeTone = routeSuspended
                   ? getStatusTone("Suspendida")
                   : !busOperational
                     ? getStatusTone(String(busRecord?.["status"] ?? "Fuera de servicio"))
-                    : undefined;
+                    : !driverOperational
+                      ? getStatusTone(String(driverRecord?.["status"] ?? "Inactivo"))
+                      : undefined;
 
                 return (
                   <div className="ticket-row" key={r.id}>
@@ -236,7 +323,7 @@ export function TravelSearch({
                         {r.arrival}
                       </h3>
                       <p className="mt-2 text-xs text-muted-foreground">
-                        {r.origin} → {r.destination}
+                        {r.origin} → {r.destination} · {formatShortDateEs(r.date)}
                       </p>
                     </div>
                     <div className="text-xs text-muted-foreground">
@@ -252,7 +339,9 @@ export function TravelSearch({
                           ? "Ruta suspendida temporalmente"
                           : !busOperational
                             ? "Unidad no disponible temporalmente"
-                            : `${available} asientos disponibles`}
+                            : !driverOperational
+                              ? "Chofer no disponible temporalmente"
+                              : `${available} asientos disponibles`}
                       </p>
                     </div>
                     <div>
@@ -264,7 +353,7 @@ export function TravelSearch({
                     <Button disabled={!canBook} onClick={() => setSelected(r)}>
                       {routeSuspended
                         ? "Suspendida"
-                        : !busOperational
+                        : !busOperational || !driverOperational
                           ? "No disponible"
                           : "Elegir asientos"}{" "}
                       <ArrowRight />
@@ -289,7 +378,7 @@ export function TravelSearch({
       {selected && (
         <BookingDialog
           route={selected}
-          date={leg ? returnDate : date}
+          date={activeDate}
           count={count}
           onClose={() => setSelected(null)}
         />

@@ -1,6 +1,12 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { initialData, mockLogin, type DataStore, type User } from "@/lib/mock-data";
+import {
+  initialData,
+  migrateStoredData,
+  mockLogin,
+  type DataStore,
+  type User,
+} from "@/lib/mock-data";
 import { reconcileDataStore } from "@/lib/status-manager";
 
 type StoreContext = {
@@ -26,9 +32,9 @@ export function PrototypeProvider({ children }: { children: ReactNode }) {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        const reconciled = reconcileDataStore(JSON.parse(saved) as DataStore);
-        setData(reconciled);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(reconciled));
+        const migrated = migrateStoredData(JSON.parse(saved) as DataStore);
+        setData(migrated);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
       }
       const session = sessionStorage.getItem(SESSION_KEY);
       if (session) setUser(JSON.parse(session) as User);
@@ -40,7 +46,7 @@ export function PrototypeProvider({ children }: { children: ReactNode }) {
     channel.current = bc;
     bc.onmessage = (event) => {
       if (event.data?.type === "update" && event.data?.data) {
-        const reconciled = reconcileDataStore(event.data.data as DataStore);
+        const reconciled = migrateStoredData(event.data.data as DataStore);
         setData(reconciled);
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(reconciled));
@@ -54,7 +60,7 @@ export function PrototypeProvider({ children }: { children: ReactNode }) {
     const handleStorage = (event: StorageEvent) => {
       if (event.key === STORAGE_KEY && event.newValue) {
         try {
-          setData(reconcileDataStore(JSON.parse(event.newValue) as DataStore));
+          setData(migrateStoredData(JSON.parse(event.newValue) as DataStore));
         } catch {
           /* Ignore malformed external storage payloads. */
         }

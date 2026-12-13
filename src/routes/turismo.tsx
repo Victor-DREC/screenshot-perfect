@@ -4,8 +4,10 @@ import { ArrowLeftRight, ArrowRight, CalendarDays, Sun } from "lucide-react";
 import { SiteShell } from "@/components/site-shell";
 import { usePrototype } from "@/components/prototype-provider";
 import { BookingDialog } from "@/components/booking-dialog";
+import { DatePickerField } from "@/components/date-filter-bar";
 import { Pagination, paginateItems } from "@/components/pagination";
 import { Button } from "@/components/ui/button";
+import { addDaysIso, formatShortDateEs, getBookingWindow } from "@/lib/date-schedule";
 import { money, type TripRoute } from "@/lib/mock-data";
 import { getStatusTone, isBusAssignable, isDriverAssignable } from "@/lib/status-manager";
 import coast from "@/assets/guayaquil.asset.json";
@@ -30,8 +32,9 @@ export const Route = createFileRoute("/turismo")({
 
 function Tourism() {
   const { data } = usePrototype();
+  const { minDate, maxDate } = getBookingWindow();
   const [selected, setSelected] = useState<TripRoute | null>(null);
-  const [date, setDate] = useState("2026-12-20");
+  const [date, setDate] = useState(() => addDaysIso(minDate, 2));
   const [page, setPage] = useState(1);
 
   const tours = data.tours;
@@ -62,19 +65,21 @@ function Tourism() {
         <div className="section-heading mt-8">
           <div>
             <h2>Elige tu próxima escapada</h2>
-            <p>Transporte de ida y vuelta incluido.</p>
+            <p>
+              Transporte de ida y vuelta incluido (reservas hasta {formatShortDateEs(maxDate)}).
+            </p>
           </div>
-          <div>
+          <div className="w-52">
             <label className="form-label" htmlFor="tour-date">
               Fecha del tour
             </label>
-            <input
+            <DatePickerField
               id="tour-date"
-              className="form-input"
-              type="date"
-              min="2026-12-11"
+              ariaLabel="Fecha del tour"
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              minDate={minDate}
+              maxDate={maxDate}
+              onChange={setDate}
             />
           </div>
         </div>
@@ -96,6 +101,11 @@ function Tourism() {
                     <span className="status" data-tone={getStatusTone(tourStatus)}>
                       {tourStatus}
                     </span>
+                    {t["date"] && (
+                      <span className="text-xs text-muted-foreground">
+                        {formatShortDateEs(String(t["date"]))}
+                      </span>
+                    )}
                   </div>
                   <h3>{t.name}</h3>
                   <p>{t["description"]}</p>
@@ -116,6 +126,7 @@ function Tourism() {
                           status: "Activa",
                           origin: origin ?? "Guayaquil",
                           destination: destination ?? "Salinas",
+                          date,
                           price: Number(t["price"]),
                           departure: String(t["departure"]),
                           arrival: String(t["arrival"]),
